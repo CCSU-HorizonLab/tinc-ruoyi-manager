@@ -73,6 +73,8 @@ Keepalive 错误体为 `{"status":"error","code":"...","msg":"..."}`：400 `CLIE
 
 `POST /api/tinc/client/config/download` 仍只下发 `<netName>/tinc.conf` 和 `<netName>/hosts/server_master`。`POST /api/tinc/client/key/upload` 的成功仍为 `text/plain` 网关 Host 内容。`POST /api/tinc/client/status/update` 请求格式未变。上述接口继续验证原有节点 Token，并在撤销/禁用时拒绝；未新增客户端必须提供的 OS 字段、脚本或路由请求参数。
 
+配置下载和公钥交换都会先校验网关 Host 内容。存在 `Port` 指令时，其值必须为 1～5 位 ASCII 数字且数值在 1～65535 内；带正负号、Unicode 数字或额外空白的值被拒绝，返回 HTTP 503 `GATEWAY_HOST_UNAVAILABLE`，不下发 ZIP 或应用客户端公钥。该检查验证的是 Host 内容格式，不代表已验证端口可达或与实际监听一致。此格式收紧需要部署新版 Management 才生效。
+
 配置下载和状态上报收到 JSON `null` 或完全空请求体时，均返回 HTTP 400、`Cache-Control: no-store`，并在访问节点、会话或 Runtime 前拒绝。两个接口保留各自已有的错误包装：
 
 | 接口 | 错误 JSON |

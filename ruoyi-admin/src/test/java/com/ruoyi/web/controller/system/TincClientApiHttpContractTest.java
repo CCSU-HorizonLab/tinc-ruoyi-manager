@@ -8,6 +8,9 @@ import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
 import com.ruoyi.tinc_node.domain.TincNodeMange;
 import com.ruoyi.tinc_node.service.ITincNodeMangeService;
 import com.ruoyi.tinc_server.service.IMangeServerService;
+import com.ruoyi.tinc_server.domain.MangeServer;
+import com.ruoyi.common.utils.RsaUtils;
+import com.ruoyi.common.tinc.runtime.TincNetworkStatus;
 import com.ruoyi.tinc.runtime.TincRuntimeRouter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -232,6 +235,66 @@ class TincClientApiHttpContractTest {
                     .andExpect(status().isBadRequest());
         }
         verifyNoInteractions(nodes, networks, servers, runtime, sessions);
+    }
+
+    @Test
+    void invalidGatewayPortsBlockDownloadAndKeyExchangeBeforePeerWrite() throws Exception {
+        String publicKey = configureGatewayHostFixture();
+        for (String port : Arrays.asList("+600", "６００", "٦٠٠", "0", "65536", "-1", "600 ")) {
+            when(runtime.readServerMaster(any(), eq("new_network"))).thenReturn(
+                    "Address = 203.0.113.10\nPort = " + port + "\nSubnet = 10.0.11.1/32\n\n" + publicKey);
+            for (String path : Arrays.asList("/config/download", "/key/upload")) {
+                MvcResult result = http.perform(post("/api/tinc/client" + path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sid\":\"client_a\",\"token\":\"integration-test-token\",\"action\":\"exchangeFile\"}"))
+                        .andExpect(status().isServiceUnavailable()).andReturn();
+                assertEquals("GATEWAY_HOST_UNAVAILABLE", body(result).getString("code"));
+                assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
+            }
+        }
+        verify(runtime, never()).upsertPeer(any(), anyString(), any());
+        verify(nodes, never()).markClientConfigured(anyLong());
+    }
+
+    @Test
+    void gatewayAsciiPortBoundariesRemainDownloadable() throws Exception {
+        String publicKey = configureGatewayHostFixture();
+        for (String port : Arrays.asList("1", "600", "65535")) {
+            when(runtime.readServerMaster(any(), eq("new_network"))).thenReturn(
+                    "Address = 203.0.113.10\nPort = " + port + "\nSubnet = 10.0.11.1/32\n\n" + publicKey);
+            MvcResult result = http.perform(post("/api/tinc/client/config/download")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"sid\":\"client_a\",\"token\":\"integration-test-token\"}"))
+                    .andExpect(status().isOk()).andReturn();
+            assertEquals("application/zip", result.getResponse().getContentType());
+            try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                    new java.io.ByteArrayInputStream(result.getResponse().getContentAsByteArray()))) {
+                assertEquals("new_network/tinc.conf", zip.getNextEntry().getName());
+                assertEquals("new_network/hosts/server_master", zip.getNextEntry().getName());
+                java.io.ByteArrayOutputStream host = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[1024];
+                int count;
+                while ((count = zip.read(buffer)) != -1) host.write(buffer, 0, count);
+                assertTrue(new String(host.toByteArray(), StandardCharsets.UTF_8).contains("Port = " + port + "\n"));
+                assertNull(zip.getNextEntry());
+            }
+        }
+    }
+
+    private String configureGatewayHostFixture() {
+        TincNetworkMange network = new TincNetworkMange();
+        network.setId(8L);
+        network.setNetworkName("new_network");
+        network.setServerId(3L);
+        when(networks.selectTincNetworkMangeById(8L)).thenReturn(network);
+        MangeServer server = new MangeServer();
+        server.setId(3L);
+        server.setServerIp("203.0.113.10");
+        when(servers.selectMangeServerById(3L)).thenReturn(server);
+        TincNetworkStatus ready = new TincNetworkStatus();
+        ready.setReadiness("READY");
+        when(runtime.inspectNetwork(server, "new_network")).thenReturn(ready);
+        return RsaUtils.generateKeys().get("publicKey");
     }
 
     @Test

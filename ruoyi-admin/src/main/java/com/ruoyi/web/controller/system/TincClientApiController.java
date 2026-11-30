@@ -867,6 +867,9 @@ public class TincClientApiController {
     }
 
     private boolean isValidPort(String port) {
+        if (port == null || !port.matches("[0-9]{1,5}")) {
+            return false;
+        }
         try {
             int value = Integer.parseInt(port);
             return value >= 1 && value <= 65535;
