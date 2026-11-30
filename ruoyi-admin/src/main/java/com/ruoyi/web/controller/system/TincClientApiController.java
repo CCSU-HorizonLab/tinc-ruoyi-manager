@@ -427,7 +427,7 @@ public class TincClientApiController {
             return clientApiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CLIENT_CONTENT_TYPE_INVALID",
                     "Content-Type 必须为 application/json");
         }
-        if (!MediaType.APPLICATION_JSON.isCompatibleWith(requestMediaType)) {
+        if (!requestMediaType.isConcrete() || !MediaType.APPLICATION_JSON.isCompatibleWith(requestMediaType)) {
             return clientApiError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "CLIENT_CONTENT_TYPE_INVALID",
                     "Content-Type 必须为 application/json");
         }

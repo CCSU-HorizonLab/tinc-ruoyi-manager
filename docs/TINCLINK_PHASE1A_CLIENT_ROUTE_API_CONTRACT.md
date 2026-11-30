@@ -86,7 +86,7 @@ Keepalive 错误体为 `{"status":"error","code":"...","msg":"..."}`：400 `CLIE
 
 ### 公钥上传请求体边界
 
-`POST /api/tinc/client/key/upload` 要求 `Content-Type: application/json`（允许指定 charset）；媒体类型不符合时优先返回 HTTP 415 `CLIENT_CONTENT_TYPE_INVALID`。
+`POST /api/tinc/client/key/upload` 要求具体的 `Content-Type: application/json`（类型名大小写不敏感，允许指定 charset）；通配类型 `*/*`、`application/*`、`application/*+json` 以及其他类型（包括 `application/problem+json`）均不符合契约，返回 HTTP 415 `CLIENT_CONTENT_TYPE_INVALID`。此校验先于请求体内容、大小和业务服务访问。通配类型拒绝行为需要部署新版 Management 才生效。
 
 媒体类型有效时，空请求体、JSON `null` 和纯空白请求体返回 HTTP 400 `CLIENT_REQUEST_INVALID`，不应被解释成上传过大。请求体的 UTF-8 编码超过 `64 * 1024` 字节时才返回 HTTP 413 `CLIENT_REQUEST_TOO_LARGE`，限制包含整个 JSON 请求体，不只计算公钥字段；恰好 64 KiB 继续进行 JSON 和字段校验，并不代表上传成功。该检查在 Controller 收到完整请求体后执行，不替代部署层的请求大小限制。
 

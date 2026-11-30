@@ -235,6 +235,34 @@ class TincClientApiHttpContractTest {
     }
 
     @Test
+    void keyUploadRejectsWildcardAndNonJsonMediaTypesBeforeBusinessServices() throws Exception {
+        for (String contentType : Arrays.asList("*/*", "application/*", "application/*+json",
+                "text/plain", "application/octet-stream", "application/problem+json")) {
+            MvcResult result = http.perform(post("/api/tinc/client/key/upload")
+                    .contentType(contentType).content("{}"))
+                    .andExpect(status().isUnsupportedMediaType()).andReturn();
+            assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
+            JSONObject error = body(result);
+            assertEquals("CLIENT_CONTENT_TYPE_INVALID", error.getString("code"));
+            assertEquals("Content-Type 必须为 application/json", error.getString("msg"));
+            assertEquals(2, error.size());
+        }
+        verifyNoInteractions(nodes, networks, servers, runtime, sessions);
+    }
+
+    @Test
+    void keyUploadAcceptsConcreteJsonMediaTypeWithCharsetAndCaseVariants() throws Exception {
+        for (String contentType : Arrays.asList("application/json", "application/json;charset=UTF-8",
+                "Application/JSON; charset=UTF-8")) {
+            MvcResult result = http.perform(post("/api/tinc/client/key/upload")
+                    .contentType(contentType).content("{}"))
+                    .andExpect(status().isBadRequest()).andReturn();
+            assertEquals("CLIENT_ACTION_INVALID", body(result).getString("code"));
+        }
+        verifyNoInteractions(nodes, networks, servers, runtime, sessions);
+    }
+
+    @Test
     void keyUploadRejectsEmptyOrNullBodyAsInvalidRatherThanOversized() throws Exception {
         for (String requestBody : Arrays.asList("", "null", " \t\r\n")) {
             MvcResult result = http.perform(post("/api/tinc/client/key/upload")
