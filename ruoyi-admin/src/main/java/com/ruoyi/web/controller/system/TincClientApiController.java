@@ -498,6 +498,14 @@ public class TincClientApiController {
                 return clientApiError(HttpStatus.NOT_FOUND, "CLIENT_NETWORK_NOT_FOUND", "网络不存在或名称无效");
             }
 
+            // Reject invalid client material before resolving or contacting the gateway.
+            String cleanPubKey;
+            try {
+                cleanPubKey = validateClientPublicKey(publicKeyContent, node.getNetworkIp());
+            } catch (Exception e) {
+                return clientApiError(HttpStatus.BAD_REQUEST, "CLIENT_PUBLIC_KEY_INVALID", "公钥格式或节点子网无效");
+            }
+
             MangeServer server = resolveServerForNetwork(network);
             if (server == null || StringUtils.isEmpty(server.getServerIp())) {
                 log.error("网络未关联可用网关服务器");
@@ -515,12 +523,6 @@ public class TincClientApiController {
                 return clientApiError(HttpStatus.SERVICE_UNAVAILABLE, "GATEWAY_HOST_UNAVAILABLE", "网关主机配置不可用");
             }
 
-            String cleanPubKey;
-            try {
-                cleanPubKey = validateClientPublicKey(publicKeyContent, node.getNetworkIp());
-            } catch (Exception e) {
-                return clientApiError(HttpStatus.BAD_REQUEST, "CLIENT_PUBLIC_KEY_INVALID", "公钥格式或节点子网无效");
-            }
             // 工具层按节点串行执行“回执校验 → 远程原子写入 → HUP → 本地提交”，
             // 防止并发重试重复推送，也不把没有远程成功回执的历史本地文件当作幂等成功。
             AccessPeerSpec peer = new AccessPeerSpec();

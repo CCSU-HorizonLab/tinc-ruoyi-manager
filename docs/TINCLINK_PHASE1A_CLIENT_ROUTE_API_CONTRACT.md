@@ -93,3 +93,5 @@ Keepalive 错误体为 `{"status":"error","code":"...","msg":"..."}`：400 `CLIE
 媒体类型有效时，空请求体、JSON `null` 和纯空白请求体返回 HTTP 400 `CLIENT_REQUEST_INVALID`，不应被解释成上传过大。请求体的 UTF-8 编码超过 `64 * 1024` 字节时才返回 HTTP 413 `CLIENT_REQUEST_TOO_LARGE`，限制包含整个 JSON 请求体，不只计算公钥字段；恰好 64 KiB 继续进行 JSON 和字段校验，并不代表上传成功。该检查在 Controller 收到完整请求体后执行，不替代部署层的请求大小限制。
 
 上述错误使用 `{"code":"...","msg":"..."}` 包装及 `Cache-Control: no-store`，在访问节点、会话与 Runtime 前拒绝；成功上传的 `text/plain` 网关 Host 响应保持不变。空请求体从原先错误的 413 改为 400，需要部署新版 Management 才生效。
+
+公钥内容的格式校验在 Token、节点接入资格、节点 IPv4 和 Network 校验之后、接入服务器查询与 Runtime 调用之前执行。缺失或损坏的公钥、错误的节点 `/32`、非 PKCS#1 RSA 格式返回 HTTP 400 `CLIENT_PUBLIC_KEY_INVALID`，不会读取网关 Host、应用公钥或更新配置状态。无效 Token 仍先返回 401，已撤销会话仍先返回 410；合法公钥仍须通过网关 Host 校验和原有写入前授权复核。此顺序需要部署新版 Management 才生效。

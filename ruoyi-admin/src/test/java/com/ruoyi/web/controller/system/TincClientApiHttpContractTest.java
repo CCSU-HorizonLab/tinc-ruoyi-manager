@@ -238,15 +238,58 @@ class TincClientApiHttpContractTest {
     }
 
     @Test
+    void invalidClientKeysAreRejectedWithoutAccessingGateway() throws Exception {
+        String publicKey = configureGatewayHostFixture();
+        for (String content : Arrays.asList(null, "", "not-a-key",
+                "Subnet = 10.0.11.212/32\n\n" + publicKey,
+                "Subnet = 10.0.11.211/32\n\n-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----",
+                "Subnet = 10.0.11.211/32\n\n-----BEGIN RSA PUBLIC KEY-----\nAAAA\n-----END RSA PUBLIC KEY-----")) {
+            JSONObject request = new JSONObject();
+            request.put("sid", "client_a");
+            request.put("token", "integration-test-token");
+            request.put("action", "exchangeFile");
+            request.put("content", content);
+            MvcResult result = http.perform(post("/api/tinc/client/key/upload")
+                    .contentType(MediaType.APPLICATION_JSON).content(request.toJSONString()))
+                    .andExpect(status().isBadRequest()).andReturn();
+            assertEquals("CLIENT_PUBLIC_KEY_INVALID", body(result).getString("code"));
+            assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
+        }
+        verifyNoInteractions(servers, runtime);
+        verify(nodes, never()).markClientConfigured(anyLong());
+    }
+
+    @Test
+    void keyValidationDoesNotOverrideInvalidOrRevokedSessionErrors() throws Exception {
+        String request = "{\"sid\":\"client_a\",\"token\":\"bad-token\",\"action\":\"exchangeFile\",\"content\":\"not-a-key\"}";
+        MvcResult invalid = http.perform(post("/api/tinc/client/key/upload")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isUnauthorized()).andReturn();
+        assertEquals("CLIENT_TOKEN_INVALID", body(invalid).getString("code"));
+        when(sessions.isRevoked("bad-token")).thenReturn(true);
+        MvcResult revoked = http.perform(post("/api/tinc/client/key/upload")
+                .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isGone()).andReturn();
+        assertEquals("CLIENT_NODE_REVOKED", body(revoked).getString("code"));
+        verifyNoInteractions(networks, servers, runtime);
+        verify(nodes, never()).markClientConfigured(anyLong());
+    }
+
+    @Test
     void invalidGatewayPortsBlockDownloadAndKeyExchangeBeforePeerWrite() throws Exception {
         String publicKey = configureGatewayHostFixture();
         for (String port : Arrays.asList("+600", "６００", "٦٠٠", "0", "65536", "-1", "600 ")) {
             when(runtime.readServerMaster(any(), eq("new_network"))).thenReturn(
                     "Address = 203.0.113.10\nPort = " + port + "\nSubnet = 10.0.11.1/32\n\n" + publicKey);
             for (String path : Arrays.asList("/config/download", "/key/upload")) {
+                JSONObject request = new JSONObject();
+                request.put("sid", "client_a");
+                request.put("token", "integration-test-token");
+                request.put("action", "exchangeFile");
+                request.put("content", "Subnet = 10.0.11.211/32\n\n" + publicKey);
                 MvcResult result = http.perform(post("/api/tinc/client" + path)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"sid\":\"client_a\",\"token\":\"integration-test-token\",\"action\":\"exchangeFile\"}"))
+                        .content(request.toJSONString()))
                         .andExpect(status().isServiceUnavailable()).andReturn();
                 assertEquals("GATEWAY_HOST_UNAVAILABLE", body(result).getString("code"));
                 assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
