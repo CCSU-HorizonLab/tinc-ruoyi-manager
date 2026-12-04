@@ -12,6 +12,16 @@ jobs:
     name: Backend and Access Agent
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,7 +38,7 @@ jobs:
           bash -n deploy/server/tests/test-preflight-management-schema.sh
           bash deploy/server/tests/test-preflight-management-schema.sh
       - name: Test and package all Maven modules
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp -Dtinclink.test.redis.lettuce=true verify
 
   frontend:
     name: Management UI
