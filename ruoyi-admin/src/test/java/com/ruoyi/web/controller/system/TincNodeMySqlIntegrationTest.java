@@ -167,6 +167,11 @@ class TincNodeMySqlIntegrationTest {
         @Bean PlatformTransactionManager transactions(DataSource source) { return new DataSourceTransactionManager(source); }
         @Bean TincNodeMangeServiceImpl service() { return new TincNodeMangeServiceImpl(); }
         @Bean TincClientSessionStore sessions() { return mock(TincClientSessionStore.class); }
+        // Spring also processes inherited @Autowired fields on Mockito class mocks.
+        @Bean com.ruoyi.common.core.redis.RedisCache redisCache() { return new com.ruoyi.common.core.redis.RedisCache(); }
+        @Bean org.springframework.data.redis.core.RedisTemplate<Object, Object> redisTemplate() {
+            return mock(org.springframework.data.redis.core.RedisTemplate.class);
+        }
         @Bean TincNetworkMangeMapper networks() { return mock(TincNetworkMangeMapper.class); }
         @Bean IMangeServerService servers() { return mock(IMangeServerService.class); }
         @Bean TincRuntimeRouter runtime() { return mock(TincRuntimeRouter.class); }
