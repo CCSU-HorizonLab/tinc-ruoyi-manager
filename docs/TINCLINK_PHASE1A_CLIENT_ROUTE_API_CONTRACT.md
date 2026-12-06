@@ -109,3 +109,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-client-regressi
 新增场景使用真实 Controller、路由快照、RedisTemplate/Lettuce 及 Lua，串联登录、配置下载、公钥交换、Token TTL 续期、成员撤销后的快照变化，以及撤销后拒绝心跳、公钥上传和重新登录。节点/网络数据及 Runtime 是测试替身；此测试不覆盖真实数据库事务、管理员撤销 Service、Host 文件删除、Tinc 重载或 P2P 断连。已有真实 Redis 测试另外覆盖过期、并发撤销、凭据轮换和连接失败关闭。
 
 GitHub 后端工作流已配置一次性 Redis service，并显式启用 Lettuce 集成测试；是否通过以对应提交的实际 Actions 结果为准。本机 Docker 未运行，现有数据库程序为 MariaDB 10.4，因此本批不宣称 MySQL 集成或生产端到端验证完成。下一批应补隔离 MySQL Mapper/事务测试，再连接真实隔离 Tinc Runtime。
+
+## 7. 隔离 MySQL Mapper 与事务回归
+
+`TincNodeMySqlIntegrationTest` 通过 `-Dtinclink.test.mysql=true` 显式启用，固定连接 `127.0.0.1:13306/tinclink_test`，用户为 `tinclink_test`，密码从 `TINCLINK_TEST_MYSQL_PASSWORD` 环境变量读取；不加载生产连接配置。测试拒绝 MariaDB 和非空数据库，只创建自身的 `tinc_node` InnoDB fixture，结束时删除该表。该 fixture 不是生产 migration 验证。
+
+测试使用生产 Mapper XML 和 Spring 事务代理，覆盖跨 Network 重名/同 IP 的稳定 ID 查询、接入码唯一约束、晚到状态写入不得复活撤销/禁用节点、`SHA2` 凭据条件升级、接入码轮换成功及失败回滚、网关撤销未确认时节点状态回滚。Redis 和网关在这些测试中是 Mock：只验证数据库结果和调用顺序，不代表跨系统原子性，也不证明 Redis 撤销可随数据库回滚恢复。
+
+GitHub 后端工作流提供一次性 MySQL 8.0 service 并启用该测试。CI 中的数据库口令只用于本次运行的临时数据库，不是线上凭据。普通本地测试未提供该隔离环境时会跳过此类测试；编译通过或跳过不等于 MySQL 实测通过，实际结果以指定提交的 Actions 记录为准。

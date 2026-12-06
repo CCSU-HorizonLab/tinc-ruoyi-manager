@@ -12,7 +12,23 @@ jobs:
     name: Backend and Access Agent
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      TINCLINK_TEST_MYSQL_PASSWORD: isolated-ci-only
     services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: tinclink_test
+          MYSQL_USER: tinclink_test
+          MYSQL_PASSWORD: isolated-ci-only
+          MYSQL_ROOT_PASSWORD: isolated-root-ci-only
+        ports:
+          - 13306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
       redis:
         image: redis:7.4-alpine
         ports:
@@ -38,7 +54,7 @@ jobs:
           bash -n deploy/server/tests/test-preflight-management-schema.sh
           bash deploy/server/tests/test-preflight-management-schema.sh
       - name: Test and package all Maven modules
-        run: mvn -B -ntp -Dtinclink.test.redis.lettuce=true verify
+        run: mvn -B -ntp -Dtinclink.test.redis.lettuce=true -Dtinclink.test.mysql=true verify
 
   frontend:
     name: Management UI
