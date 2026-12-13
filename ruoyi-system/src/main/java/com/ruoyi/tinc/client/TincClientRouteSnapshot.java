@@ -1,4 +1,4 @@
-package com.ruoyi.web.controller.system;
+package com.ruoyi.tinc.client;
 
 import com.ruoyi.tinc.validation.TincModelValidator;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
@@ -11,14 +11,17 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /** A single member query defines both the returned routes and their content revision. */
 @Component
 public class TincClientRouteSnapshot {
     private static final int MAX_ROUTES = 1024;
-    @Autowired private ITincNodeMangeService nodeService;
+    private final ITincNodeMangeService nodeService;
+
+    public TincClientRouteSnapshot(ITincNodeMangeService nodeService) {
+        this.nodeService = nodeService;
+    }
 
     public Snapshot build(TincNodeMange current, TincNetworkMange network) {
         if (current == null || current.getId() == null || network == null || network.getId() == null

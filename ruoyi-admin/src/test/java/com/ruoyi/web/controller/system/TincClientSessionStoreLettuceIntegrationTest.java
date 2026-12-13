@@ -26,6 +26,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.framework.config.RedisConfig;
 import com.ruoyi.tinc.session.TincClientSessionStore;
+import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -173,11 +175,10 @@ class TincClientSessionStoreLettuceIntegrationTest {
         when(runtime.inspectNetwork(server, "isolated_network")).thenReturn(ready);
         when(runtime.upsertPeer(eq(server), eq("isolated_network"), any()))
                 .thenReturn(AccessOperationResult.of(true, ready));
-        TincClientRouteSnapshot routes = new TincClientRouteSnapshot();
-        ReflectionTestUtils.setField(routes, "nodeService", nodes);
+        TincClientRouteSnapshot routes = new TincClientRouteSnapshot(nodes);
         TincClientApiController controller = new TincClientApiController();
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodes);
-        ReflectionTestUtils.setField(controller, "networkMangeService", networks);
+        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networks));
         ReflectionTestUtils.setField(controller, "mangeServerService", servers);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtime);
         ReflectionTestUtils.setField(controller, "sessionStore", sessions);

@@ -2,7 +2,9 @@ package com.ruoyi.web.controller.system;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
-import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
+import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientRouteSnapshot;
+import static com.ruoyi.tinc.validation.TincModelValidator.isValidTincIdentifier;
 import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.utils.StringUtils;
 import com.ruoyi.common.tinc.access.AccessPeerSpec;
@@ -53,16 +55,13 @@ public class TincClientApiController {
     private static final String RSA_PUBLIC_KEY_END = "-----END RSA PUBLIC KEY-----";
     private static final Pattern PEM_BASE64_LINE = Pattern.compile("[A-Za-z0-9+/=]+");
     private static final Pattern HOST_ADDRESS = Pattern.compile("[A-Za-z0-9.-]{1,253}");
-    private static final Pattern TINC_IDENTIFIER = Pattern.compile("[A-Za-z0-9_]{1,64}");
-    private static final Pattern WINDOWS_RESERVED_NAME = Pattern.compile(
-            "(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])");
     private static final int MAX_KEY_UPLOAD_BODY_BYTES = 64 * 1024;
 
     @Autowired
     private IMangeServerService mangeServerService;
 
     @Autowired
-    private ITincNetworkMangeService networkMangeService;
+    private TincClientNetworkResolver networkResolver;
 
     @Autowired
     private ITincNodeMangeService nodeMangeService;
@@ -219,7 +218,7 @@ public class TincClientApiController {
                 return result;
             }
 
-            TincNetworkMange network = resolveNetworkForNode(node);
+            TincNetworkMange network = networkResolver.resolve(node);
             if (network == null || !isValidTincIdentifier(network.getNetworkName())) {
                 log.warn("网络不存在或名称无效: nodeId={}, networkId={}", node.getId(), node.getNetworkId());
                 result.put("status", 0);
@@ -328,7 +327,7 @@ public class TincClientApiController {
                 return;
             }
 
-            TincNetworkMange network = resolveNetworkForNode(node);
+            TincNetworkMange network = networkResolver.resolve(node);
             if (network == null || !isValidTincIdentifier(network.getNetworkName())) {
                 log.error("网络不存在: {}", node.getNetworkName());
                 writeClientApiError(response, HttpStatus.NOT_FOUND, "CLIENT_NETWORK_NOT_FOUND", "网络不存在或名称无效");
@@ -492,7 +491,7 @@ public class TincClientApiController {
                 return clientApiError(HttpStatus.BAD_REQUEST, "CLIENT_PUBLIC_KEY_INVALID", "节点 IPv4 配置无效");
             }
 
-            TincNetworkMange network = resolveNetworkForNode(node);
+            TincNetworkMange network = networkResolver.resolve(node);
             if (network == null || !isValidTincIdentifier(network.getNetworkName())) {
                 log.error("网络不存在: {}", node.getNetworkName());
                 return clientApiError(HttpStatus.NOT_FOUND, "CLIENT_NETWORK_NOT_FOUND", "网络不存在或名称无效");
@@ -533,7 +532,7 @@ public class TincClientApiController {
             nodeLock.lock();
             try {
                 TincNodeMange current = nodeMangeService.selectTincNodeMangeById(node.getId());
-                TincNetworkMange currentNetwork = current == null ? null : resolveNetworkForNode(current);
+                TincNetworkMange currentNetwork = current == null ? null : networkResolver.resolve(current);
                 if (current == null || !TincClientRouteSnapshot.eligible(current)
                         || currentNetwork == null || !Objects.equals(currentNetwork.getId(), network.getId())
                         || !Objects.equals(current.getNetworkIp(), node.getNetworkIp())) {
@@ -709,7 +708,7 @@ public class TincClientApiController {
                         "CLIENT_NODE_REVOKED", "节点已被撤销或禁用", nodeId, stage, startedNanos, requestId);
             }
             stage = "NETWORK_RESOLVE";
-            TincNetworkMange network = resolveNetworkForNode(node);
+            TincNetworkMange network = networkResolver.resolve(node);
             if (network == null) {
                 return keepaliveError(response, HttpStatus.SERVICE_UNAVAILABLE,
                         "CLIENT_ROUTE_SNAPSHOT_UNAVAILABLE", "授权路由暂时不可用", nodeId, stage, startedNanos, requestId);
@@ -900,11 +899,6 @@ public class TincClientApiController {
         return true;
     }
 
-    private boolean isValidTincIdentifier(String value) {
-        return value != null && TINC_IDENTIFIER.matcher(value).matches()
-                && !WINDOWS_RESERVED_NAME.matcher(value).matches();
-    }
-
     private List<TincNodeMange> findExactNodes(String nodeName) {
         List<TincNodeMange> matches = nodeMangeService.selectByNodeNameExact(nodeName);
         return matches == null ? java.util.Collections.emptyList() : matches;
@@ -945,30 +939,11 @@ public class TincClientApiController {
         response.put("route_lease_seconds", TincClientSessionStore.ROUTE_LEASE_SECONDS);
     }
 
-    private TincNetworkMange findExactNetwork(String networkName) {
-        if (!isValidTincIdentifier(networkName)) {
-            return null;
-        }
-        return networkMangeService.selectByNetworkNameExact(networkName);
-    }
-
     private MangeServer findExactServer(String serverName) {
         if (StringUtils.isEmpty(serverName)) {
             return null;
         }
         return mangeServerService.selectByServerNameExact(serverName);
-    }
-
-    private TincNetworkMange resolveNetworkForNode(TincNodeMange node) {
-        if (node.getNetworkId() != null) {
-            TincNetworkMange network = networkMangeService.selectTincNetworkMangeById(node.getNetworkId());
-            if (network == null) {
-                throw new IllegalStateException("节点关联的网络不存在");
-            }
-            return network;
-        }
-        log.warn("客户端节点缺少 network_id，使用已弃用的精确名称回退: nodeId={}", node.getId());
-        return findExactNetwork(node.getNetworkName());
     }
 
     private MangeServer resolveServerForNetwork(TincNetworkMange network) {

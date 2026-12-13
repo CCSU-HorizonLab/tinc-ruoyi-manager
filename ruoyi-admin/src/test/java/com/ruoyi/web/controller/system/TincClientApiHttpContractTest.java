@@ -3,6 +3,8 @@ package com.ruoyi.web.controller.system;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc.session.TincClientSessionStore;
+import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
 import com.ruoyi.tinc_node.domain.TincNodeMange;
@@ -64,11 +66,10 @@ class TincClientApiHttpContractTest {
         when(sessions.renew(5L, "integration-test-token")).thenReturn(true);
         when(limiter.consume(anyString())).thenReturn(0L);
 
-        TincClientRouteSnapshot routeSnapshot = new TincClientRouteSnapshot();
-        ReflectionTestUtils.setField(routeSnapshot, "nodeService", nodes);
+        TincClientRouteSnapshot routeSnapshot = new TincClientRouteSnapshot(nodes);
         TincClientApiController controller = new TincClientApiController();
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodes);
-        ReflectionTestUtils.setField(controller, "networkMangeService", networks);
+        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networks));
         ReflectionTestUtils.setField(controller, "mangeServerService", servers);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtime);
         ReflectionTestUtils.setField(controller, "sessionStore", sessions);

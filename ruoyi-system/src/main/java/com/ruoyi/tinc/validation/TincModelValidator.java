@@ -11,9 +11,13 @@ public final class TincModelValidator {
     private TincModelValidator() {
     }
 
+    public static boolean isValidTincIdentifier(String value) {
+        return value != null && NEW_RUNTIME_NAME.matcher(value).matches()
+                && !WINDOWS_RESERVED.matcher(value).matches();
+    }
+
     public static String requireNewRuntimeName(String value, String field) {
-        if (value == null || !NEW_RUNTIME_NAME.matcher(value).matches()
-                || WINDOWS_RESERVED.matcher(value).matches()) {
+        if (!isValidTincIdentifier(value)) {
             throw new IllegalArgumentException(field + "只能包含英文字母、数字和下划线，长度为 1-64");
         }
         return value;

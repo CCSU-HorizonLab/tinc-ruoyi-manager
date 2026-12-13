@@ -1,4 +1,4 @@
-package com.ruoyi.web.controller.system;
+package com.ruoyi.tinc.client;
 
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc_node.domain.TincNodeMange;
@@ -13,7 +13,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -25,8 +24,7 @@ class TincClientRouteSnapshotTest {
     @BeforeEach
     void setUp() {
         nodes = mock(ITincNodeMangeService.class);
-        snapshots = new TincClientRouteSnapshot();
-        ReflectionTestUtils.setField(snapshots, "nodeService", nodes);
+        snapshots = new TincClientRouteSnapshot(nodes);
     }
 
     @Test

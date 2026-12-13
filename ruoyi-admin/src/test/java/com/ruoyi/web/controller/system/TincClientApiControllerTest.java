@@ -2,6 +2,8 @@ package com.ruoyi.web.controller.system;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc.session.TincClientSessionStore;
+import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
 import com.ruoyi.tinc_node.domain.TincNodeMange;
@@ -58,11 +60,10 @@ class TincClientApiControllerTest {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         controller = new TincClientApiController();
-        ReflectionTestUtils.setField(controller, "networkMangeService", networkService);
+        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networkService));
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodeService);
         ReflectionTestUtils.setField(controller, "sessionStore", sessionStore);
-        TincClientRouteSnapshot snapshot = new TincClientRouteSnapshot();
-        ReflectionTestUtils.setField(snapshot, "nodeService", nodeService);
+        TincClientRouteSnapshot snapshot = new TincClientRouteSnapshot(nodeService);
         ReflectionTestUtils.setField(controller, "routeSnapshot", snapshot);
         ReflectionTestUtils.setField(controller, "mangeServerService", serverService);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtimeRouter);
