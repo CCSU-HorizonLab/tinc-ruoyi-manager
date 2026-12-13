@@ -38,6 +38,13 @@ class TincNodeMySqlIntegrationTest {
         assumeTrue(Boolean.getBoolean("tinclink.test.mysql"), "isolated MySQL not requested");
         context = new AnnotationConfigApplicationContext(Config.class);
         jdbc = new JdbcTemplate(context.getBean(DataSource.class));
+        createNodeFixture(jdbc);
+        created = true;
+        mapper = context.getBean(TincNodeMangeMapper.class);
+        service = context.getBean(TincNodeMangeServiceImpl.class);
+    }
+
+    static void createNodeFixture(JdbcTemplate jdbc) {
         assertEquals("tinclink_test", jdbc.queryForObject("select database()", String.class));
         assertFalse(jdbc.queryForObject("select version()", String.class).contains("MariaDB"));
         assertEquals(0, jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database()", Integer.class));
@@ -49,9 +56,6 @@ class TincNodeMySqlIntegrationTest {
                 + "status varchar(32), create_by varchar(64), update_by varchar(64), update_time datetime,"
                 + "unique key network_node(network_id,node_name), unique key network_ip(network_id,network_ip))"
                 + " engine=InnoDB default charset=utf8mb4");
-        created = true;
-        mapper = context.getBean(TincNodeMangeMapper.class);
-        service = context.getBean(TincNodeMangeServiceImpl.class);
     }
 
     @AfterEach

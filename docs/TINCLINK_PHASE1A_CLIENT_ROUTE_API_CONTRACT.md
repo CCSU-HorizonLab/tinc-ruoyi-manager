@@ -117,3 +117,11 @@ GitHub 后端工作流已配置一次性 Redis service，并显式启用 Lettuce
 测试使用生产 Mapper XML 和 Spring 事务代理，覆盖跨 Network 重名/同 IP 的稳定 ID 查询、接入码唯一约束、晚到状态写入不得复活撤销/禁用节点、`SHA2` 凭据条件升级、接入码轮换成功及失败回滚、网关撤销未确认时节点状态回滚。Redis 和网关在这些测试中是 Mock：只验证数据库结果和调用顺序，不代表跨系统原子性，也不证明 Redis 撤销可随数据库回滚恢复。
 
 GitHub 后端工作流提供一次性 MySQL 8.0 service 并启用该测试。CI 中的数据库口令只用于本次运行的临时数据库，不是线上凭据。普通本地测试未提供该隔离环境时会跳过此类测试；编译通过或跳过不等于 MySQL 实测通过，实际结果以指定提交的 Actions 记录为准。
+
+## 8. MySQL 与 Redis 联合撤销回归
+
+`TincNodeRevocationIntegrationTest` 仅在 `tinclink.test.mysql=true` 和 `tinclink.test.redis.lettuce=true` 同时设置时运行，复用前述空数据库保护和固定隔离端口。测试使用真实 MySQL、生产 Mapper XML、Service 事务代理、RedisTemplate 和会话 Lua；网络/服务器查询与网关 Runtime 保留为测试替身。
+
+三个场景分别检查：网关异常时 SQL 状态回滚但旧 Token 保持撤销，随后管理员重试可以提交撤销；删除成功后节点记录消失且 Redis 保持永久签发阻断；接入码轮换成功后新码入库、旧会话失效且不调用网关。
+
+数据库回滚不会撤销 Redis 已执行的操作。失败的普通禁用/撤销仍只有当前 60 秒签发阻断，管理员必须根据失败响应重试，不能把它视为永久撤销已完成。本测试不验证这 60 秒之后的重新登录，也不证明真实 Host 文件、Tinc 重载或既有 P2P 连接被切断。无 MySQL 的本地运行只能验证编译、配置启动和跳过行为；联合结果须读取启用双服务的 CI 日志。

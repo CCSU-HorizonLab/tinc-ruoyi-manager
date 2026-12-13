@@ -13,6 +13,16 @@ import static org.mockito.Mockito.mockingDetails;
 /** Verifies the integration fixture wiring without opening a database connection. */
 class TincNodeMySqlTestWiringTest {
     @Test
+    void jointFixtureUsesRealSessionStoreAndTransactionProxy() {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(
+                TincNodeRevocationIntegrationTest.Config.class)) {
+            assertTrue(AopUtils.isAopProxy(context.getBean(TincNodeMangeServiceImpl.class)));
+            assertFalse(mockingDetails(context.getBean(TincClientSessionStore.class)).isMock());
+            assertTrue(mockingDetails(context.getBean(TincRuntimeRouter.class)).isMock());
+        }
+    }
+
+    @Test
     void realMapperAndTransactionProxyCanStartWithIsolatedExternalDependencies() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(
                 TincNodeMySqlIntegrationTest.Config.class)) {
