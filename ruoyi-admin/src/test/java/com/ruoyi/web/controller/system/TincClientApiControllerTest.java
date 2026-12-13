@@ -3,6 +3,7 @@ package com.ruoyi.web.controller.system;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc.session.TincClientSessionStore;
 import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientLoginService;
 import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
@@ -60,14 +61,16 @@ class TincClientApiControllerTest {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         controller = new TincClientApiController();
-        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networkService));
+        TincClientNetworkResolver resolver = new TincClientNetworkResolver(networkService);
+        ReflectionTestUtils.setField(controller, "networkResolver", resolver);
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodeService);
         ReflectionTestUtils.setField(controller, "sessionStore", sessionStore);
         TincClientRouteSnapshot snapshot = new TincClientRouteSnapshot(nodeService);
         ReflectionTestUtils.setField(controller, "routeSnapshot", snapshot);
         ReflectionTestUtils.setField(controller, "mangeServerService", serverService);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtimeRouter);
-        ReflectionTestUtils.setField(controller, "loginLimiter", loginLimiter);
+        ReflectionTestUtils.setField(controller, "loginService",
+                new TincClientLoginService(nodeService, resolver, snapshot, loginLimiter, sessionStore));
         when(loginLimiter.consume(anyString())).thenReturn(0L);
         when(nodeService.selectTincNodeMangeList(any())).thenReturn(Collections.emptyList());
         when(networkService.selectTincNetworkMangeById(8L)).thenReturn(network(8L, "new_network"));
@@ -444,6 +447,9 @@ class TincClientApiControllerTest {
         ReflectionTestUtils.setField(realService, "mangeServerService", serverService);
         ReflectionTestUtils.setField(realService, "clientSessionStore", sessionStore);
         ReflectionTestUtils.setField(controller, "nodeMangeService", realService);
+        TincClientRouteSnapshot realRoutes = new TincClientRouteSnapshot(realService);
+        ReflectionTestUtils.setField(controller, "loginService", new TincClientLoginService(realService,
+                new TincClientNetworkResolver(networkService), realRoutes, loginLimiter, sessionStore));
 
         String storedHash = TincNodePasswordCodec.encode("secret");
         TincNodeMange node = node(5L, 8L, "new_client", storedHash, "new_network", "10.0.11.211");

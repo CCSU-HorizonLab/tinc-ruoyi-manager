@@ -45,6 +45,16 @@ public final class TincModelValidator {
         return value;
     }
 
+    public static boolean isValidIpv4(String value) {
+        if (value == null) return false;
+        String[] parts = value.split("\\.", -1);
+        if (parts.length != 4) return false;
+        for (String part : parts) {
+            if (!isValidIpv4Octet(part)) return false;
+        }
+        return true;
+    }
+
     public static String requireNodeIp(String value, String segment) {
         if (value == null || value.contains("/")) {
             throw new IllegalArgumentException("节点地址必须为不带掩码的 IPv4 地址");
@@ -79,16 +89,12 @@ public final class TincModelValidator {
         }
     }
 
+    private static boolean isValidIpv4Octet(String value) {
+        return value.matches("0|[1-9][0-9]{0,2}") && Integer.parseInt(value) <= 255;
+    }
+
     private static void requireIpv4Octet(String value, String field) {
-        try {
-            if (!value.matches("0|[1-9][0-9]{0,2}")) {
-                throw new NumberFormatException();
-            }
-            int octet = Integer.parseInt(value);
-            if (octet < 0 || octet > 255) {
-                throw new NumberFormatException();
-            }
-        } catch (NumberFormatException e) {
+        if (!isValidIpv4Octet(value)) {
             throw new IllegalArgumentException(field + "不是有效 IPv4 地址");
         }
     }

@@ -1,5 +1,6 @@
 package com.ruoyi.web.controller.system;
 
+import com.ruoyi.tinc.client.TincClientLoginBudget;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -13,7 +14,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 /** Distributed, atomic budget for the anonymous Tinc client login endpoint. */
 @Service
-public class TincClientLoginLimiter {
+public class TincClientLoginLimiter implements TincClientLoginBudget {
     private static final String PREFIX = "tinc:client:login-limit:";
     private static final int SOURCE_ATTEMPTS = 120;
     private static final int SOURCE_WINDOW_SECONDS = 60;
@@ -40,6 +41,7 @@ public class TincClientLoginLimiter {
     }
 
     /** Returns seconds to retry; zero means this request may attempt authentication. */
+    @Override
     public long consume(String target) {
         ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
         HttpServletRequest request = attributes == null ? null : attributes.getRequest();
@@ -56,6 +58,7 @@ public class TincClientLoginLimiter {
     }
 
     /** A successful authentication releases only its credential budget, not the source budget. */
+    @Override
     public void clearCredential(String target) {
         try {
             redis.delete(targetKey(target));
@@ -79,8 +82,4 @@ public class TincClientLoginLimiter {
         }
     }
 
-    public static class LimiterUnavailableException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-        LimiterUnavailableException(Throwable cause) { super("Client login limiter unavailable", cause); }
-    }
 }

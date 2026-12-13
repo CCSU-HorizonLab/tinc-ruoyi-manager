@@ -3,7 +3,10 @@ package com.ruoyi.web.controller.system;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientLoginService;
+import com.ruoyi.tinc.client.TincClientLoginBudget;
 import com.ruoyi.tinc.client.TincClientRouteSnapshot;
+import static com.ruoyi.tinc.validation.TincModelValidator.isValidIpv4;
 import static com.ruoyi.tinc.validation.TincModelValidator.isValidTincIdentifier;
 import com.ruoyi.common.annotation.Anonymous;
 import com.ruoyi.common.utils.StringUtils;
@@ -29,7 +32,6 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.zip.ZipEntry;
@@ -73,7 +75,7 @@ public class TincClientApiController {
     private TincClientRouteSnapshot routeSnapshot;
 
     @Autowired
-    private TincClientLoginLimiter loginLimiter;
+    private TincClientLoginService loginService;
 
     @Autowired
     private TincRuntimeRouter tincRuntimeRouter;
@@ -103,157 +105,43 @@ public class TincClientApiController {
         if (StringUtils.isEmpty(accessCode)) {
             accessCode = params.get("access_code");
         }
-        String sid = params.get("sid");
-        String password = params.get("password");
-
-        boolean hasAccessCode = StringUtils.isNotEmpty(accessCode);
-        boolean hasSid = StringUtils.isNotEmpty(sid);
-
-        String normalizedCode = hasAccessCode ? accessCode.trim().toUpperCase(Locale.ROOT) : null;
-        String loginTarget = hasAccessCode ? "access:" + normalizedCode : "sid:" + (hasSid ? sid : "missing");
-
-        if (hasAccessCode) {
-            log.info("客户端登录请求 [AccessCode 模式]");
-        } else {
-            log.warn("客户端登录请求 [已弃用的 Legacy SID 模式]");
-        }
-
         try {
-            long retryAfter = loginLimiter.consume(loginTarget);
-            if (retryAfter > 0) {
-                response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-                response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfter));
-                result.put("status", 0);
-                result.put("code", "CLIENT_LOGIN_RATE_LIMITED");
-                result.put("msg", "登录尝试过于频繁，请稍后重试");
-                result.put("retry_after", retryAfter);
-                return result;
-            }
-            if (StringUtils.isEmpty(password)) {
-                log.warn("客户端登录失败: 密码为空");
-                result.put("status", 0);
-                result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                result.put("msg", "密码不能为空");
-                return result;
-            }
-
-            TincNodeMange node = null;
-
-            if (hasAccessCode) {
-                // 1. 新模式：通过 accessCode 全局精确定位 0/1 个 Node
-                node = nodeMangeService.selectByAccessCode(normalizedCode);
-                if (node == null) {
-                    log.warn("客户端接入码登录失败: 接入码不存在");
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                    result.put("msg", "接入码或密码无效");
-                    return result;
-                }
-
-                // 2. 校验密码（密码仅负责认证，绝不参与资源定位）
-                if (!nodeMangeService.verifyClientPassword(node, password)) {
-                    log.warn("客户端接入码登录认证失败: 密码错误, nodeId={}", node.getId());
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                    result.put("msg", "接入码或密码无效");
-                    return result;
-                }
-            } else if (hasSid) {
-                // 2. 旧模式兼容（严格限制）
-                if (!isValidTincIdentifier(sid)) {
-                    log.warn("旧版 sid 登录失败: sid 格式不合法");
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_SID_INVALID");
-                    result.put("msg", "sid 格式无效");
-                    return result;
-                }
-
-                List<TincNodeMange> candidates = findExactNodes(sid);
-                if (candidates.isEmpty()) {
-                    log.warn("旧版 sid 登录失败: 节点不存在");
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                    result.put("msg", "sid 或密码无效");
-                    return result;
-                }
-
-                if (candidates.size() > 1) {
-                    log.warn("旧版 sid 登录失败 [歧义]: 检测到 {} 个同名节点", candidates.size());
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_LEGACY_LOGIN_AMBIGUOUS");
-                    result.put("msg", "检测到多个同名节点，旧版登录无法唯一定位，请升级客户端并使用接入码登录");
-                    return result;
-                }
-
-                // 全局仅有 1 个候选节点时允许兼容登录
-                node = candidates.get(0);
-                if (!nodeMangeService.verifyClientPassword(node, password)) {
-                    log.warn("旧版 sid 登录认证失败: 密码错误, nodeId={}", node.getId());
-                    result.put("status", 0);
-                    result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                    result.put("msg", "sid 或密码无效");
-                    return result;
-                }
-            } else {
-                log.warn("客户端登录失败: 未提供 accessCode 或 sid");
-                result.put("status", 0);
-                result.put("code", "CLIENT_CREDENTIAL_INVALID");
-                result.put("msg", "缺少接入码或节点标识");
-                return result;
-            }
-
-            // 验证节点网络配置
-            if (!TincClientRouteSnapshot.eligible(node)) {
-                response.setStatus(HttpStatus.GONE.value());
-                result.put("status", 0);
-                result.put("code", "CLIENT_NODE_REVOKED");
-                result.put("msg", "节点已被撤销或禁用");
-                return result;
-            }
-            if (!isValidIpv4(node.getNetworkIp())) {
-                log.warn("节点未配置有效的 IPv4 地址: nodeId={}, nodeName={}", node.getId(), node.getNodeName());
-                result.put("status", 0);
-                result.put("code", "CLIENT_NETWORK_IP_INVALID");
-                result.put("msg", "节点网络配置不可用");
-                return result;
-            }
-
-            TincNetworkMange network = networkResolver.resolve(node);
-            if (network == null || !isValidTincIdentifier(network.getNetworkName())) {
-                log.warn("网络不存在或名称无效: nodeId={}, networkId={}", node.getId(), node.getNetworkId());
-                result.put("status", 0);
-                result.put("code", "CLIENT_NETWORK_NOT_FOUND");
-                result.put("msg", "节点网络配置不可用");
-                return result;
-            }
-
-            TincClientRouteSnapshot.Snapshot snapshot;
-            try {
-                snapshot = routeSnapshot.build(node, network);
-            } catch (RuntimeException e) {
-                log.warn("客户端登录路由快照不可用: nodeId={}, errorType={}", node.getId(), e.getClass().getSimpleName());
-                response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
-                result.put("status", 0);
-                result.put("code", "CLIENT_ROUTE_SNAPSHOT_UNAVAILABLE");
-                result.put("msg", "授权路由暂时不可用");
-                return result;
-            }
-            loginLimiter.clearCredential(loginTarget);
-            String clientToken = sessionStore.issue(node.getId());
+            TincClientLoginService.Grant grant = loginService.login(accessCode, params.get("sid"), params.get("password"));
             result.put("status", 1);
-            result.put("sid", node.getNodeName());
-            result.put("access_code", node.getAccessCode());
-            result.put("token", clientToken);
-            result.put("net_name", network.getNetworkName());
-            result.put("network_id", network.getId());
-            result.put("node_id", node.getId());
+            result.put("sid", grant.sid);
+            result.put("access_code", grant.accessCode);
+            result.put("token", grant.token);
+            result.put("net_name", grant.networkName);
+            result.put("network_id", grant.networkId);
+            result.put("node_id", grant.nodeId);
             result.put("msg", "登录成功");
-            result.put("node_ip", node.getNetworkIp());
-            putRouteSnapshot(result, snapshot);
-
-            log.info("客户端登录成功: nodeId={}, networkId={}", node.getId(), network.getId());
-        } catch (TincClientLoginLimiter.LimiterUnavailableException e) {
-            log.error("客户端登录限流器不可用，错误类型={}", e.getCause().getClass().getSimpleName());
+            result.put("node_ip", grant.nodeIp);
+            putRouteSnapshot(result, grant.snapshot);
+            log.info("客户端登录成功: nodeId={}, networkId={}", grant.nodeId, grant.networkId);
+        } catch (TincClientLoginService.Rejected rejection) {
+            switch (rejection.reason) {
+                case CLIENT_LOGIN_RATE_LIMITED:
+                    response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
+                    response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(rejection.retryAfter));
+                    result.put("retry_after", rejection.retryAfter);
+                    break;
+                case CLIENT_NODE_REVOKED:
+                    response.setStatus(HttpStatus.GONE.value());
+                    break;
+                case CLIENT_ROUTE_SNAPSHOT_UNAVAILABLE:
+                    response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+                    break;
+                default:
+                    // 兼容旧客户端：凭据及节点配置错误沿用 HTTP 200 + status=0。
+                    break;
+            }
+            result.put("status", 0);
+            result.put("code", rejection.reason.name());
+            result.put("msg", rejection.getMessage());
+            log.warn("客户端登录被拒绝: code={}", rejection.reason);
+        } catch (TincClientLoginBudget.LimiterUnavailableException e) {
+            log.error("客户端登录限流器不可用，错误类型={}", e.getCause() == null
+                    ? e.getClass().getSimpleName() : e.getCause().getClass().getSimpleName());
             response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
             result.put("status", 0);
             result.put("code", "CLIENT_LOGIN_LIMITER_UNAVAILABLE");
@@ -877,26 +765,6 @@ public class TincClientApiController {
         } catch (NumberFormatException e) {
             return false;
         }
-    }
-
-    private boolean isValidIpv4(String address) {
-        if (address == null) {
-            return false;
-        }
-        String[] parts = address.split("\\.", -1);
-        if (parts.length != 4) {
-            return false;
-        }
-        for (String part : parts) {
-            try {
-                if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) {
-                    return false;
-                }
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private List<TincNodeMange> findExactNodes(String nodeName) {

@@ -27,6 +27,7 @@ import com.ruoyi.common.core.redis.RedisCache;
 import com.ruoyi.framework.config.RedisConfig;
 import com.ruoyi.tinc.session.TincClientSessionStore;
 import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientLoginService;
 import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -178,11 +179,13 @@ class TincClientSessionStoreLettuceIntegrationTest {
         TincClientRouteSnapshot routes = new TincClientRouteSnapshot(nodes);
         TincClientApiController controller = new TincClientApiController();
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodes);
-        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networks));
+        TincClientNetworkResolver resolver = new TincClientNetworkResolver(networks);
+        ReflectionTestUtils.setField(controller, "networkResolver", resolver);
         ReflectionTestUtils.setField(controller, "mangeServerService", servers);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtime);
         ReflectionTestUtils.setField(controller, "sessionStore", sessions);
-        ReflectionTestUtils.setField(controller, "loginLimiter", limiter);
+        ReflectionTestUtils.setField(controller, "loginService",
+                new TincClientLoginService(nodes, resolver, routes, limiter, sessions));
         ReflectionTestUtils.setField(controller, "routeSnapshot", routes);
         MockMvc http = MockMvcBuilders.standaloneSetup(controller).build();
         JSONObject login = new JSONObject();

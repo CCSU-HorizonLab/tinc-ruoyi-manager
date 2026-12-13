@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.tinc.session.TincClientSessionStore;
 import com.ruoyi.tinc.client.TincClientNetworkResolver;
+import com.ruoyi.tinc.client.TincClientLoginService;
 import com.ruoyi.tinc.client.TincClientRouteSnapshot;
 import com.ruoyi.tinc_network.domain.TincNetworkMange;
 import com.ruoyi.tinc_network.service.ITincNetworkMangeService;
@@ -69,11 +70,13 @@ class TincClientApiHttpContractTest {
         TincClientRouteSnapshot routeSnapshot = new TincClientRouteSnapshot(nodes);
         TincClientApiController controller = new TincClientApiController();
         ReflectionTestUtils.setField(controller, "nodeMangeService", nodes);
-        ReflectionTestUtils.setField(controller, "networkResolver", new TincClientNetworkResolver(networks));
+        TincClientNetworkResolver resolver = new TincClientNetworkResolver(networks);
+        ReflectionTestUtils.setField(controller, "networkResolver", resolver);
         ReflectionTestUtils.setField(controller, "mangeServerService", servers);
         ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtime);
         ReflectionTestUtils.setField(controller, "sessionStore", sessions);
-        ReflectionTestUtils.setField(controller, "loginLimiter", limiter);
+        ReflectionTestUtils.setField(controller, "loginService",
+                new TincClientLoginService(nodes, resolver, routeSnapshot, limiter, sessions));
         ReflectionTestUtils.setField(controller, "routeSnapshot", routeSnapshot);
         http = MockMvcBuilders.standaloneSetup(controller).build();
     }
@@ -157,6 +160,52 @@ class TincClientApiHttpContractTest {
         assertNotEquals(before.getString("route_revision"), after.getString("route_revision"));
         members.set(Collections.singletonList(self));
         assertEquals(after.getString("route_revision"), response(request, 200).getString("route_revision"));
+    }
+
+    @Test
+    void loginPreservesRetryHeaderAndBudgetWhenUsingAccessCodeAlias() throws Exception {
+        when(limiter.consume("access:TL-7K9M-2Q4F")).thenReturn(39L);
+        MvcResult result = http.perform(post("/api/tinc/client/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"access_code\":\" tl-7k9m-2q4f \",\"password\":\"test\"}"))
+                .andExpect(status().isTooManyRequests()).andReturn();
+        assertEquals("39", result.getResponse().getHeader("Retry-After"));
+        assertEquals(39, body(result).getIntValue("retry_after"));
+        assertLoginDenied(result, "CLIENT_LOGIN_RATE_LIMITED");
+        verifyNoInteractions(nodes, networks, sessions);
+    }
+
+    @Test
+    void loginDoesNotFallBackToValidSidAfterInvalidAccessCode() throws Exception {
+        MvcResult result = http.perform(post("/api/tinc/client/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"accessCode\":\"unknown\",\"sid\":\"client_a\",\"password\":\"test\"}"))
+                .andExpect(status().isOk()).andReturn();
+        assertLoginDenied(result, "CLIENT_CREDENTIAL_INVALID");
+        verify(nodes, never()).selectByNodeNameExact(anyString());
+        verifyNoInteractions(networks, sessions);
+    }
+
+    @Test
+    void revokedLoginReturnsGoneBeforeNetworkQuery() throws Exception {
+        self.setStatus("已撤销");
+        MvcResult result = http.perform(post("/api/tinc/client/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"sid\":\"client_a\",\"password\":\"test\"}"))
+                .andExpect(status().isGone()).andReturn();
+        assertLoginDenied(result, "CLIENT_NODE_REVOKED");
+        verifyNoInteractions(networks, sessions);
+    }
+
+    private static void assertLoginDenied(MvcResult result, String code) {
+        assertEquals("no-store", result.getResponse().getHeader("Cache-Control"));
+        JSONObject error = body(result);
+        assertEquals(0, error.get("status"));
+        assertEquals(code, error.getString("code"));
+        assertFalse(error.containsKey("token"));
+        assertFalse(error.containsKey("allowed_routes"));
+        assertFalse(error.containsKey("route_revision"));
+        assertFalse(error.containsKey("route_lease_seconds"));
     }
 
     @Test
