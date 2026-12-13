@@ -257,7 +257,7 @@ class TincNodeMangeServiceImplTest {
         assertEquals(1, service.deleteTincNodeMangeById(50L));
 
         verify(runtimeRouter).deletePeer(argThat(s -> s.getId().equals(1L)), eq("network_a"), eq("alice"));
-        verify(clientSessionStore).revokeNode(50L, true);
+        verify(clientSessionStore).beginRuntimeRevocation(50L, true);
         verify(nodeMapper).deleteTincNodeMangeById(50L);
     }
 
@@ -271,7 +271,7 @@ class TincNodeMangeServiceImplTest {
                 .thenReturn(AccessOperationResult.of(true, null));
 
         assertThrows(IllegalStateException.class, () -> service.deleteTincNodeMangeById(50L));
-        verify(clientSessionStore).revokeNode(50L, true);
+        verify(clientSessionStore).beginRuntimeRevocation(50L, true);
         verify(nodeMapper, never()).deleteTincNodeMangeById(50L);
     }
 
@@ -285,7 +285,7 @@ class TincNodeMangeServiceImplTest {
                 .thenThrow(new IllegalStateException("TINC_RELOAD_FAILED"));
 
         assertThrows(IllegalStateException.class, () -> service.deleteTincNodeMangeById(51L));
-        verify(clientSessionStore).revokeNode(51L, true);
+        verify(clientSessionStore).beginRuntimeRevocation(51L, true);
         verify(nodeMapper, never()).deleteTincNodeMangeById(51L);
     }
 
@@ -305,7 +305,7 @@ class TincNodeMangeServiceImplTest {
         update.setStatus("禁用");
 
         assertEquals(1, service.updateTincNodeMange(update));
-        verify(clientSessionStore).revokeNode(50L, false);
+        verify(clientSessionStore).beginRuntimeRevocation(50L, false);
         verify(runtimeRouter).deletePeer(any(), eq("network_a"), eq("alice"));
     }
 

@@ -235,6 +235,33 @@ class TincClientSessionStoreLettuceIntegrationTest {
     }
 
     @Test
+    void runtimeFenceSurvivesTemporaryExpiryAndStaleCompletion() {
+        long id = System.currentTimeMillis() + 15001L;
+        String old = sessions.issue(id);
+        long first = sessions.beginRuntimeRevocation(id, false);
+        String pending = "tinc:client:runtime-revoke-pending:" + id;
+        String temporary = "tinc:client:node-issue-blocked:" + id;
+        assertEquals(Long.valueOf(-1), redis.getExpire(pending, TimeUnit.SECONDS));
+        assertTrue(redis.delete(temporary)); // Simulate expiry of only the original 60-second fence.
+        assertThrows(IllegalStateException.class, () -> sessions.issue(id));
+        assertFalse(sessions.renew(id, old));
+        sessions.revokeNode(id, false); // A credential rotation must not remove the runtime fence.
+        assertTrue(redis.delete(temporary));
+        assertThrows(IllegalStateException.class, () -> sessions.issue(id));
+        long second = sessions.beginRuntimeRevocation(id, false);
+        assertTrue(second > first);
+        sessions.completeRuntimeRevocation(id, first);
+        assertTrue(Boolean.TRUE.equals(redis.hasKey(pending)));
+        sessions.completeRuntimeRevocation(id, second);
+        sessions.completeRuntimeRevocation(id, second); // Completion is idempotent.
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(pending)));
+        assertTrue(redis.delete(temporary));
+        String fresh = sessions.issue(id);
+        assertTrue(sessions.isValid(id, fresh));
+        assertFalse(sessions.isValid(id, old));
+    }
+
+    @Test
     void connectionFailureDoesNotReturnAuthorizedSession() {
         long nodeId = System.currentTimeMillis() + 13001L;
         String token = sessions.issue(nodeId);

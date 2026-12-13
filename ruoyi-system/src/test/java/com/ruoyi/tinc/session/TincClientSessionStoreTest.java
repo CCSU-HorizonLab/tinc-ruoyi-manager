@@ -16,7 +16,7 @@ class TincClientSessionStoreTest {
         String token = store.issue(17L);
         assertEquals(43, token.length());
         assertThrows(IllegalStateException.class, () -> store.issue(17L));
-        assertEquals(4, store.keys.get(0).size());
+        assertEquals(5, store.keys.get(0).size());
         assertEquals("tinc:client:node-tokens:17", store.keys.get(0).get(1));
         assertEquals("1800", store.args.get(0)[2]);
         assertTrue(store.scripts.get(0).getScriptAsString().contains("'NX'"));

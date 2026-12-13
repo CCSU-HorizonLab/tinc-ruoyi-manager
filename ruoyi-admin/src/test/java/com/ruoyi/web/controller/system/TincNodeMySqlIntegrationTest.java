@@ -129,7 +129,7 @@ class TincNodeMySqlIntegrationTest {
         TincClientSessionStore sessions = context.getBean(TincClientSessionStore.class);
         TincRuntimeRouter runtime = context.getBean(TincRuntimeRouter.class);
         org.mockito.InOrder order = inOrder(sessions, runtime);
-        order.verify(sessions).revokeNode(node.getId(), false);
+        order.verify(sessions).beginRuntimeRevocation(node.getId(), false);
         order.verify(runtime).deletePeer(server, "fixture_network", "client");
         // The Redis and gateway are mocks here: this proves DB rollback and call order only.
     }

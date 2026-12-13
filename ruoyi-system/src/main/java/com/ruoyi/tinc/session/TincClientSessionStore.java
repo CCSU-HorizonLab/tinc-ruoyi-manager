@@ -20,6 +20,7 @@ public class TincClientSessionStore {
     private static final String REVOKED = "tinc:client:revoked-token:";
     private static final String GENERATION = "tinc:client:node-generation:";
     private static final String BLOCKED = "tinc:client:node-issue-blocked:";
+    private static final String RUNTIME_PENDING = "tinc:client:runtime-revoke-pending:";
     public static final int TOKEN_TTL_SECONDS = 30 * 60;
     public static final int ROUTE_LEASE_SECONDS = 120;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -27,7 +28,7 @@ public class TincClientSessionStore {
     // Existing token values and set members are JSON strings. Script arguments use plain UTF-8
     // explicitly, so numeric arguments never depend on FastJson's WriteClassName behavior.
     private static final DefaultRedisScript<Long> ISSUE = script(
-            "if redis.call('EXISTS',KEYS[4]) == 1 then return 0 end\n" +
+            "if redis.call('EXISTS',KEYS[4]) == 1 or redis.call('EXISTS',KEYS[5]) == 1 then return 0 end\n" +
             "local generation = redis.call('GET',KEYS[3]) or '0'\n" +
             "local value = '\"' .. ARGV[1] .. ':' .. generation .. '\"'\n" +
             "if not redis.call('SET',KEYS[1],value,'EX',ARGV[3],'NX') then return 0 end\n" +
@@ -35,7 +36,7 @@ public class TincClientSessionStore {
             "redis.call('EXPIRE',KEYS[2],ARGV[3])\n" +
             "return 1");
     private static final String CHECK =
-            "if redis.call('EXISTS',KEYS[4]) == 1 or redis.call('EXISTS',KEYS[5]) == 1 then return 0 end\n" +
+            "if redis.call('EXISTS',KEYS[4]) == 1 or redis.call('EXISTS',KEYS[5]) == 1 or redis.call('EXISTS',KEYS[6]) == 1 then return 0 end\n" +
             "local value = redis.call('GET',KEYS[1])\n" +
             "if not value or redis.call('TTL',KEYS[1]) <= 0 then return 0 end\n" +
             "local generation = redis.call('GET',KEYS[3]) or '0'\n" +
@@ -48,7 +49,8 @@ public class TincClientSessionStore {
             "redis.call('EXPIRE',KEYS[2],ARGV[3])\n" +
             "return 1");
     private static final DefaultRedisScript<Long> REVOKE = script(
-            "redis.call('INCR',KEYS[2])\n" +
+            "local generation = redis.call('INCR',KEYS[2])\n" +
+            "if #KEYS == 4 then redis.call('SET',KEYS[4],tostring(generation)) end\n" +
             "if ARGV[2] == '0' then redis.call('SET',KEYS[3],'1') " +
             "else redis.call('SET',KEYS[3],'1','EX',ARGV[2]) end\n" +
             "local members = redis.call('SMEMBERS',KEYS[1])\n" +
@@ -60,7 +62,12 @@ public class TincClientSessionStore {
             "  end\n" +
             "end\n" +
             "redis.call('DEL',KEYS[1])\n" +
+            "if #KEYS == 4 then return generation end\n" +
             "return #members");
+
+    private static final DefaultRedisScript<Long> COMPLETE_RUNTIME_REVOKE = script(
+            "if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end\n" +
+            "return redis.call('DEL',KEYS[1])");
 
     @Autowired private RedisCache redisCache;
 
@@ -78,7 +85,7 @@ public class TincClientSessionStore {
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
         String hash = hash(token);
         Long result = execute(ISSUE, Arrays.asList(TOKEN + hash, INDEX + nodeId,
-                GENERATION + nodeId, BLOCKED + nodeId), String.valueOf(nodeId), hash,
+                GENERATION + nodeId, BLOCKED + nodeId, RUNTIME_PENDING + nodeId), String.valueOf(nodeId), hash,
                 String.valueOf(TOKEN_TTL_SECONDS));
         if (!Long.valueOf(1).equals(result)) {
             throw new IllegalStateException("客户端会话签发被拒绝");
@@ -98,7 +105,7 @@ public class TincClientSessionStore {
         if (nodeId == null || nodeId <= 0 || token == null || token.isEmpty()) return false;
         String hash = hash(token);
         Long result = execute(script, Arrays.asList(TOKEN + hash, INDEX + nodeId,
-                GENERATION + nodeId, BLOCKED + nodeId, REVOKED + hash),
+                GENERATION + nodeId, BLOCKED + nodeId, REVOKED + hash, RUNTIME_PENDING + nodeId),
                 String.valueOf(nodeId), hash, String.valueOf(TOKEN_TTL_SECONDS));
         return Long.valueOf(1).equals(result);
     }
@@ -114,6 +121,24 @@ public class TincClientSessionStore {
         Long result = execute(REVOKE, Arrays.asList(INDEX + nodeId, GENERATION + nodeId,
                 BLOCKED + nodeId), REVOKED, String.valueOf(deleting ? 0 : 60), TOKEN);
         if (result == null) throw new IllegalStateException("客户端会话撤销未确认");
+    }
+
+    /** A runtime revoke stays fenced even if the SQL transaction rolls back or a temporary fence expires. */
+    public long beginRuntimeRevocation(Long nodeId, boolean deleting) {
+        requireNodeId(nodeId);
+        Long generation = execute(REVOKE, Arrays.asList(INDEX + nodeId, GENERATION + nodeId,
+                BLOCKED + nodeId, RUNTIME_PENDING + nodeId), REVOKED, String.valueOf(deleting ? 0 : 60), TOKEN);
+        if (generation == null || generation <= 0) throw new IllegalStateException("节点运行授权撤销未确认");
+        return generation;
+    }
+
+    /** Only the completed operation may clear its own marker; a later revoke must remain fenced. */
+    public void completeRuntimeRevocation(Long nodeId, long generation) {
+        requireNodeId(nodeId);
+        if (generation <= 0) throw new IllegalArgumentException("撤销版本无效");
+        Long result = execute(COMPLETE_RUNTIME_REVOKE, java.util.Collections.singletonList(RUNTIME_PENDING + nodeId),
+                String.valueOf(generation));
+        if (result == null) throw new IllegalStateException("撤销阻断清理未确认，请重试管理员撤销操作");
     }
 
     protected Long execute(DefaultRedisScript<Long> script, java.util.List<String> keys, Object... args) {

@@ -19,6 +19,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.ruoyi.tinc_node.mapper.TincNodeMangeMapper;
 import com.ruoyi.tinc_node.domain.TincNodeMange;
 import com.ruoyi.tinc_node.service.ITincNodeMangeService;
@@ -335,12 +337,21 @@ public class TincNodeMangeServiceImpl implements ITincNodeMangeService
         TincNetworkMange network = resolveNetwork(node);
         MangeServer server = requireServer(network);
         // Deny new sessions and invalidate old ones before touching the gateway or database.
-        clientSessionStore.revokeNode(node.getId(), deleting);
+        long generation = clientSessionStore.beginRuntimeRevocation(node.getId(), deleting);
         com.ruoyi.common.tinc.access.AccessOperationResult result =
                 tincRuntimeRouter.deletePeer(server, network.getNetworkName(), node.getNodeName());
         if (result == null || !"OK".equals(result.getStatus())
                 || result.getNetworkStatus() == null || !result.getNetworkStatus().isReady()) {
             throw new IllegalStateException("TINC_NODE_REVOKE_RUNTIME_FAILED: 网关撤销未确认，节点记录保留");
+        }
+        // A rollback or failed commit must retain the durable Redis fence. Deleted IDs stay blocked forever.
+        if (!deleting && TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() {
+                    clientSessionStore.completeRuntimeRevocation(node.getId(), generation);
+                }
+            });
         }
         log.info("Tinc 节点运行授权已撤销: id={}, nodeName={}, netName={}",
                 node.getId(), node.getNodeName(), network.getNetworkName());

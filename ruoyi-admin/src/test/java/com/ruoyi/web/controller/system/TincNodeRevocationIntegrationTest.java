@@ -87,10 +87,38 @@ class TincNodeRevocationIntegrationTest {
         Long fenceTtl = redis.getExpire("tinc:client:node-issue-blocked:" + node.getId(), TimeUnit.SECONDS);
         assertNotNull(fenceTtl);
         assertTrue(fenceTtl > 0 && fenceTtl <= 60);
+        String pending = "tinc:client:runtime-revoke-pending:" + node.getId();
+        assertEquals(Long.valueOf(-1), redis.getExpire(pending, TimeUnit.SECONDS));
+        assertTrue(redis.delete("tinc:client:node-issue-blocked:" + node.getId()));
+        assertRevoked(token); // Removing the temporary fence must not reopen admission.
         // Retrying the admin operation can complete the still-pending DB/runtime change.
         gatewayReady();
         assertEquals(1, service.updateTincNodeMange(update));
         assertEquals("已撤销", mapper.selectTincNodeMangeById(node.getId()).getStatus());
+        assertRevoked(token);
+        assertFalse(Boolean.TRUE.equals(redis.hasKey(pending))); // Cleared only after the actual SQL commit.
+        TincNodeMange enable = new TincNodeMange();
+        enable.setId(node.getId()); enable.setStatus("已配置"); enable.setNodeStatus("离线");
+        assertEquals(1, service.updateTincNodeMange(enable));
+        assertTrue(redis.delete("tinc:client:node-issue-blocked:" + node.getId()));
+        assertTrue(sessions.isValid(node.getId(), sessions.issue(node.getId())));
+        assertFalse(sessions.isValid(node.getId(), token));
+    }
+
+    @Test
+    void rollbackAfterGatewaySuccessRetainsDurableFence() {
+        String token = sessions.issue(node.getId());
+        gatewayReady();
+        TincNodeMange update = new TincNodeMange();
+        update.setId(node.getId()); update.setStatus("已撤销");
+        org.springframework.transaction.support.TransactionTemplate transaction = new org.springframework.transaction.support.TransactionTemplate(
+                context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        assertThrows(IllegalStateException.class, () -> transaction.execute(status -> {
+            service.updateTincNodeMange(update);
+            throw new IllegalStateException("isolated rollback before commit");
+        }));
+        assertNull(mapper.selectTincNodeMangeById(node.getId()).getStatus());
+        assertEquals(Long.valueOf(-1), redis.getExpire("tinc:client:runtime-revoke-pending:" + node.getId(), TimeUnit.SECONDS));
         assertRevoked(token);
     }
 
