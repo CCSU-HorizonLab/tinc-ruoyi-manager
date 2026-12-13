@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -50,6 +51,7 @@ class TincClientSessionStoreLettuceIntegrationTest {
     private LettuceConnectionFactory connection;
     private RedisTemplate<Object, Object> redis;
     private TincClientSessionStore sessions;
+    private AnnotationConfigApplicationContext admission;
     private boolean connectionDestroyed;
 
     @BeforeEach
@@ -67,6 +69,7 @@ class TincClientSessionStoreLettuceIntegrationTest {
 
     @AfterEach
     void close() {
+        if (admission != null) admission.close();
         if (connection != null && !connectionDestroyed) connection.destroy();
     }
 
@@ -138,17 +141,75 @@ class TincClientSessionStoreLettuceIntegrationTest {
         assertFalse(sessions.renew(nodeId, token));
     }
 
+    /** Wire the real admission beans, including the Redis limiter, without starting a production application. */
+    private MockMvc admissionHttp(ITincNodeMangeService nodes, ITincNetworkMangeService networks,
+                                  IMangeServerService servers, TincRuntimeRouter runtime) {
+        admission = new AnnotationConfigApplicationContext();
+        admission.getBeanFactory().registerSingleton("nodes", nodes);
+        admission.getBeanFactory().registerSingleton("networks", networks);
+        admission.getBeanFactory().registerSingleton("servers", servers);
+        admission.getBeanFactory().registerSingleton("runtime", runtime);
+        admission.getBeanFactory().registerSingleton("sessions", sessions);
+        admission.getBeanFactory().registerSingleton("redisTemplate", redis);
+        admission.register(TincClientLoginLimiter.class, TincClientRouteSnapshot.class,
+                TincClientNetworkResolver.class, TincClientLoginService.class, TincClientApiController.class);
+        admission.refresh();
+        return MockMvcBuilders.standaloneSetup(admission.getBean(TincClientApiController.class)).build();
+    }
+
+    @Test
+    void loginAliasesShareRedisBudgetAndSuccessResetsOnlyCredentialCounter() throws Exception {
+        ITincNodeMangeService nodes = mock(ITincNodeMangeService.class);
+        ITincNetworkMangeService networks = mock(ITincNetworkMangeService.class);
+        MockMvc http = admissionHttp(nodes, networks, mock(IMangeServerService.class), mock(TincRuntimeRouter.class));
+        String code = "TL-TEST-" + System.currentTimeMillis();
+        TincNodeMange node = new TincNodeMange();
+        node.setId(System.currentTimeMillis() + 21001L);
+        node.setNetworkId(8L);
+        node.setAccessCode(code);
+        node.setNodeName("limited_client");
+        node.setNetworkIp("10.0.11.211");
+        TincNetworkMange network = new TincNetworkMange();
+        network.setId(8L);
+        network.setNetworkName("isolated_network");
+        network.setSegment("10.0.11");
+        when(nodes.selectByAccessCode(code)).thenReturn(node);
+        when(nodes.verifyClientPassword(node, "valid")).thenReturn(true);
+        when(networks.selectTincNetworkMangeById(8L)).thenReturn(network);
+        String targetKey = "tinc:client:login-limit:credential:" + sha256("access:" + code);
+        String sourceKey = "tinc:client:login-limit:source:" + sha256("127.0.0.1");
+        Object before = redis.opsForValue().get(sourceKey);
+        long sourceCount = before == null ? 0L : ((Number) before).longValue();
+        JSONObject request = new JSONObject();
+        request.put("accessCode", code);
+        request.put("password", "wrong");
+        assertEquals("CLIENT_CREDENTIAL_INVALID", httpJson(http, "/login", request, 200).getString("code"));
+        assertTrue(redis.getExpire(targetKey, TimeUnit.SECONDS) > 0);
+        request.put("password", "valid");
+        assertEquals(1, httpJson(http, "/login", request, 200).getIntValue("status"));
+        assertFalse(redis.hasKey(targetKey));
+        assertEquals(sourceCount + 2, ((Number) redis.opsForValue().get(sourceKey)).longValue());
+
+        request.put("password", "wrong");
+        for (int attempt = 0; attempt < 8; attempt++) {
+            assertEquals("CLIENT_CREDENTIAL_INVALID", httpJson(http, "/login", request, 200).getString("code"));
+        }
+        request.remove("accessCode");
+        request.put("access_code", " " + code.toLowerCase(java.util.Locale.ROOT) + " ");
+        request.put("password", "valid");
+        JSONObject denied = httpJson(http, "/login", request, 429);
+        assertEquals("CLIENT_LOGIN_RATE_LIMITED", denied.getString("code"));
+        assertTrue(denied.getLongValue("retry_after") > 0);
+        assertFalse(denied.containsKey("token"));
+        verify(nodes, times(10)).selectByAccessCode(code);
+    }
+
     @Test
     void httpAdmissionKeyExchangeRenewalAndRevocationUseRealSessions() throws Exception {
-        // Only persistence and the gateway are fixtures; Controller, route builder and Redis Lua are real.
-        ITincNodeMangeService nodes = mock(
-                ITincNodeMangeService.class);
-        ITincNetworkMangeService networks = mock(
-                ITincNetworkMangeService.class);
-        IMangeServerService servers = mock(
-                IMangeServerService.class);
+        ITincNodeMangeService nodes = mock(ITincNodeMangeService.class);
+        ITincNetworkMangeService networks = mock(ITincNetworkMangeService.class);
+        IMangeServerService servers = mock(IMangeServerService.class);
         TincRuntimeRouter runtime = mock(TincRuntimeRouter.class);
-        TincClientLoginLimiter limiter = mock(TincClientLoginLimiter.class);
         long id = System.currentTimeMillis() + 14001L;
         TincNodeMange node = new TincNodeMange();
         node.setId(id); node.setNetworkId(8L); node.setNodeName("client_a"); node.setNetworkIp("10.0.11.211");
@@ -176,18 +237,7 @@ class TincClientSessionStoreLettuceIntegrationTest {
         when(runtime.inspectNetwork(server, "isolated_network")).thenReturn(ready);
         when(runtime.upsertPeer(eq(server), eq("isolated_network"), any()))
                 .thenReturn(AccessOperationResult.of(true, ready));
-        TincClientRouteSnapshot routes = new TincClientRouteSnapshot(nodes);
-        TincClientApiController controller = new TincClientApiController();
-        ReflectionTestUtils.setField(controller, "nodeMangeService", nodes);
-        TincClientNetworkResolver resolver = new TincClientNetworkResolver(networks);
-        ReflectionTestUtils.setField(controller, "networkResolver", resolver);
-        ReflectionTestUtils.setField(controller, "mangeServerService", servers);
-        ReflectionTestUtils.setField(controller, "tincRuntimeRouter", runtime);
-        ReflectionTestUtils.setField(controller, "sessionStore", sessions);
-        ReflectionTestUtils.setField(controller, "loginService",
-                new TincClientLoginService(nodes, resolver, routes, limiter, sessions));
-        ReflectionTestUtils.setField(controller, "routeSnapshot", routes);
-        MockMvc http = MockMvcBuilders.standaloneSetup(controller).build();
+        MockMvc http = admissionHttp(nodes, networks, servers, runtime);
         JSONObject login = new JSONObject();
         login.put("accessCode", node.getAccessCode()); login.put("password", "isolated-test-password");
         JSONObject admitted = httpJson(http, "/login", login, 200);
